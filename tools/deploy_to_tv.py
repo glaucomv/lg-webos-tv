@@ -31,7 +31,7 @@ PORT = int(get_env_var("DEPLOY_HTTP_PORT", "8999"))
 
 class Handler(http.server.SimpleHTTPRequestHandler):
     def __init__(self, *args, **kwargs):
-        super().__init__(*args, directory=FREE_MY_TV_DIR, **kwargs)
+        super().__init__(*args, directory=ROOT_DIR, **kwargs)
     def log_message(self, format, *args):
         pass
 
@@ -56,8 +56,8 @@ def deploy():
     time.sleep(0.5)
 
     print("TV downloading IPK...")
-    dl_res = telnet_cmd(f"rm -f /tmp/freemytv.ipk && curl -s -f -o /tmp/freemytv.ipk http://{HOST_IP}:{PORT}/FreeMyTV-webos.ipk && ls -lh /tmp/freemytv.ipk", timeout=12)
-    print("TV download result:", dl_res)
+    dl_res = telnet_cmd(f"rm -f /tmp/freemytv.ipk && curl -s -f -o /tmp/freemytv.ipk http://{HOST_IP}:{PORT}/free-my-tv/FreeMyTV-webos.ipk && ls -lh /tmp/freemytv.ipk", timeout=12)
+    print("TV download result:", dl_res.replace(HOST_IP, "<HOST_IP>"))
     if "/tmp/freemytv.ipk" not in dl_res:
         server.shutdown()
         print("ERROR: TV failed to download IPK from host HTTP server!")
@@ -76,23 +76,19 @@ def deploy():
 
     daemon_src = os.path.join(ROOT_DIR, "daemon", "15-sync-usb-photos.sh")
     if os.path.exists(daemon_src):
-        with open(daemon_src, "r", encoding="utf-8") as f:
-            d_content = f.read().replace("\r\n", "\n")
         print("Syncing USB photo manifest on TV...")
         telnet_cmd("mkdir -p /media/developer/apps/usr/palm/applications/io.freemytv/daemon")
-        telnet_cmd(f"cat << 'EOF' > /media/developer/apps/usr/palm/applications/io.freemytv/daemon/15-sync-usb-photos.sh\n{d_content}\nEOF\nchmod +x /media/developer/apps/usr/palm/applications/io.freemytv/daemon/15-sync-usb-photos.sh", timeout=8)
+        telnet_cmd(f"curl -s -f -o /media/developer/apps/usr/palm/applications/io.freemytv/daemon/15-sync-usb-photos.sh http://{HOST_IP}:{PORT}/daemon/15-sync-usb-photos.sh && sed -i 's/\\r$//' /media/developer/apps/usr/palm/applications/io.freemytv/daemon/15-sync-usb-photos.sh && chmod +x /media/developer/apps/usr/palm/applications/io.freemytv/daemon/15-sync-usb-photos.sh", timeout=8)
         telnet_cmd("sh /media/developer/apps/usr/palm/applications/io.freemytv/daemon/15-sync-usb-photos.sh 2>/dev/null || true", timeout=20)
 
     intercept_src = os.path.join(ROOT_DIR, "daemon", "10-home-intercept.sh")
     if os.path.exists(intercept_src):
-        with open(intercept_src, "r", encoding="utf-8") as f:
-            i_content = f.read().replace("\r\n", "\n")
         print("Updating 10-home-intercept.sh daemon on TV...")
-        telnet_cmd(f"cat << 'EOF' > /var/lib/webosbrew/init.d/10-home-intercept.sh\n{i_content}\nEOF\nchmod +x /var/lib/webosbrew/init.d/10-home-intercept.sh", timeout=8)
+        telnet_cmd(f"curl -s -f -o /var/lib/webosbrew/init.d/10-home-intercept.sh http://{HOST_IP}:{PORT}/daemon/10-home-intercept.sh && sed -i 's/\\r$//' /var/lib/webosbrew/init.d/10-home-intercept.sh && chmod +x /var/lib/webosbrew/init.d/10-home-intercept.sh", timeout=8)
         telnet_cmd("luna-send -n 1 luna://com.webos.applicationManager/setDefaultApp '{\"category\":\"home\",\"appId\":\"io.freemytv\"}' >/dev/null 2>&1 || true", timeout=5)
         telnet_cmd("luna-send -n 1 luna://com.webos.service.config/setConfigs '{\"configs\":{\"com.webos.applicationManager.keepAliveApps\":[\"io.freemytv\",\"com.webos.app.livemenu\",\"com.webos.app.voice\"]}}' >/dev/null 2>&1 || true", timeout=5)
-        telnet_cmd("luna-send -n 1 luna://com.webos.applicationManager/closeByAppId '{\"id\":\"com.webos.app.home\"}' >/dev/null 2>&1 || true", timeout=5)
-        telnet_cmd("ps -ef | grep -E 'app-id=(yandex\\.alice|amazon\\.alexapr|com\\.webos\\.app\\.lgchannels)' | grep -v grep | awk '{print $2}' | xargs -r kill -9 2>/dev/null || true", timeout=8)
+        for bloat_app in ("com.webos.app.home", "com.webos.app.lgchannels", "yandex.alice", "amazon.alexapr"):
+            telnet_cmd(f"luna-send -n 1 luna://com.webos.applicationManager/closeByAppId '{{\"id\":\"{bloat_app}\"}}' >/dev/null 2>&1 || true", timeout=5)
 
     print("Launching Free My TV...")
     for attempt in range(1, 7):

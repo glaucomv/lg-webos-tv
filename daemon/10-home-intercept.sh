@@ -52,17 +52,55 @@ optimize_tv_system() {
     luna-send -n 1 luna://com.webos.service.config/setConfigs '{"configs":{"com.webos.applicationManager.keepAliveApps":["io.freemytv","com.webos.app.livemenu","com.webos.app.voice"]}}' >/dev/null 2>&1 || true
 
     # 4. Stop LG admanager daemon and close background bloatware web apps & native LG Home if running
+    # NOTE: Never kill -9 WebAppMgr renderer processes (e.g. amazon.alexapr), as WAM WEBPROC_CRASH
+    # respawns them and calls WebOSPreferenceHost::SetIsFocused(true), stealing Wayland keyboard focus.
     killall -9 admanager 2>/dev/null || true
     for BLOAT_APP in com.webos.app.home com.webos.app.lgchannels yandex.alice amazon.alexapr; do
         luna-send -n 1 luna://com.webos.applicationManager/closeByAppId "{\"id\":\"$BLOAT_APP\"}" >/dev/null 2>&1 || true
     done
-    ps -ef | grep -E 'app-id=(yandex\.alice|amazon\.alexapr|com\.webos\.app\.lgchannels)' | grep -v grep | awk '{print $2}' | xargs -r kill -9 2>/dev/null || true
 
     # 5. Sync USB photos manifest once USB storage finishes mounting
     if [ -f /media/developer/apps/usr/palm/applications/io.freemytv/daemon/15-sync-usb-photos.sh ]; then
         /bin/sh /media/developer/apps/usr/palm/applications/io.freemytv/daemon/15-sync-usb-photos.sh >/dev/null 2>&1 || true
     fi
 }
+
+# Self-healing watchdog for webOS Bluetooth/HID race condition (LGE MR23 BLE GATT connected without /dev/hidraw0)
+LAST_MRCU_HEAL_TS=0
+heal_mrcu_bluetooth_if_stuck() {
+    if [ -e /dev/hidraw0 ]; then
+        return 0
+    fi
+    LAST_BT_EVT=$(grep -E "MarkAsConnected Gatt Server|cbGattCConnUpdated|cbGattSConnUpdated|clearGattServerConnInfo|BT_ACL_STATE_DISCONNECTED" /var/log/dbg-log 2>/dev/null | tail -n 1)
+    case "$LAST_BT_EVT" in
+        *"MarkAsConnected Gatt Server"*|*"cbGattCConnUpdated"*|*"cbGattSConnUpdated"*)
+            sleep 3
+            if [ -e /dev/hidraw0 ]; then
+                return 0
+            fi
+            LAST_BT_EVT2=$(grep -E "MarkAsConnected Gatt Server|cbGattCConnUpdated|cbGattSConnUpdated|clearGattServerConnInfo|BT_ACL_STATE_DISCONNECTED" /var/log/dbg-log 2>/dev/null | tail -n 1)
+            case "$LAST_BT_EVT2" in
+                *"MarkAsConnected Gatt Server"*|*"cbGattCConnUpdated"*|*"cbGattSConnUpdated"*)
+                    NOW_TS=$(date +%s 2>/dev/null || echo 0)
+                    if [ $((NOW_TS - LAST_MRCU_HEAL_TS)) -ge 120 ]; then
+                        LAST_MRCU_HEAL_TS=$NOW_TS
+                        log_msg "Detected stuck MRCU BLE GATT session without /dev/hidraw0 -> healing Bluetooth & HID"
+                        systemctl restart webos-bluetooth-service >/dev/null 2>&1 || true
+                        sleep 3
+                        systemctl restart bthidmanager lginput2 >/dev/null 2>&1 || true
+                    fi
+                    ;;
+            esac
+            ;;
+    esac
+}
+
+(
+    while true; do
+        sleep 15
+        heal_mrcu_bluetooth_if_stuck
+    done
+) &
 
 (
     sleep 6

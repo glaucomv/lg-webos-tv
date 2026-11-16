@@ -1908,7 +1908,7 @@
   var saverPaused = false;
   var saverHudHidden = false;
   var saverCtrlTimer = 0;
-  var saverStepFn = null, saverPauseFn = null, saverHudFn = null;
+  var saverStepFn = null, saverPauseFn = null, saverHudFn = null, saverFlashFn = null;
 
   /** The screensaver's photos: picks with an app on the TV. */
   function saverPhotos() {
@@ -2087,6 +2087,9 @@
       setClass(shade, 'hud-hidden', saverHudHidden);
       flashControls(saverHudHidden ? 'Relógio oculto  ·  ▲▼ Exibir  ·  Voltar Sair' : null);
     };
+    saverFlashFn = function () {
+      flashControls();
+    };
     s.onclick = function (e) {
       if (e && e.stopPropagation) e.stopPropagation();
       if (saverPauseFn) saverPauseFn();
@@ -2119,7 +2122,7 @@
     if (!saverOn) return;
     saverOn = false;
     saverPaused = false;
-    saverStepFn = saverPauseFn = saverHudFn = null;
+    saverStepFn = saverPauseFn = saverHudFn = saverFlashFn = null;
     clearTimeout(saverTimer);
     clearTimeout(saverCtrlTimer);
     var s = $('saver');
@@ -2144,7 +2147,13 @@
   document.addEventListener('keydown', function (e) {
     var k = e.keyCode;
     // LG webOS dispara keyCode 1536 (cursor show) e 1537 (cursor hide) quando o ponteiro do Magic Remote aparece/some
-    if (k === 1536 || k === 1537) return;
+    if (k === 1536 || k === 1537) {
+      if (k === 1536) {
+        if (window.focus) { try { window.focus(); } catch (err) {} }
+        if (saverOn && saverFlashFn) saverFlashFn();
+      }
+      return;
+    }
     idleAt = Date.now();
     if (saverOn) {
       if (k === TV.keys.right) { if (saverStepFn) saverStepFn(1); }
@@ -2167,6 +2176,7 @@
   });
   document.addEventListener('mousemove', function () {
     idleAt = Date.now();
+    if (saverOn && saverFlashFn) saverFlashFn();
   });
   document.addEventListener('wheel', function (e) {
     idleAt = Date.now();
@@ -2220,6 +2230,9 @@
   function refreshOnWake() {
     var now = Date.now();
     idleAt = now;
+    if (!document.hidden && window.PalmSystem && window.PalmSystem.activate) {
+      try { window.PalmSystem.activate(); } catch (e) {}
+    }
     if (window.focus) {
       try { window.focus(); } catch (e) {}
     }
@@ -2293,6 +2306,12 @@
     };
   }
   loadApps(function () {
+    if (!document.hidden && window.PalmSystem && window.PalmSystem.activate) {
+      try { window.PalmSystem.activate(); } catch (e) {}
+    }
+    if (window.focus) {
+      try { window.focus(); } catch (e) {}
+    }
     renderAll();
     updateWeatherBadge();
     Data.refresh();
