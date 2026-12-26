@@ -36,8 +36,51 @@ fi
 
 log_msg "Interceptor & Power-on daemon started"
 
+# Multi-layer OTA & webOS Re:New firmware update blocker (protects root & custom launcher)
+enforce_ota_update_block() {
+    # 1. Persist webosbrew & native NSU opt-out flags on flash (effective before init.d runs on next boot)
+    if [ ! -f /var/luna/preferences/webosbrew_block_updates ]; then
+        echo 1 > /var/luna/preferences/webosbrew_block_updates 2>/dev/null || true
+    fi
+    if [ ! -f /mnt/lg/cmn_data/update/.disagreeAutoUpdate ]; then
+        mkdir -p /mnt/lg/cmn_data/update 2>/dev/null || true
+        touch /mnt/lg/cmn_data/update/.disagreeAutoUpdate 2>/dev/null || true
+    fi
+
+    # 2. Ensure /etc/hosts is bind-mounted and blocks all LG OTA/NSU/FOTA update domains immediately
+    if [ ! -f /tmp/hosts ]; then
+        cp /etc/hosts /tmp/hosts 2>/dev/null || true
+    fi
+    if ! mount | grep -q " on /etc/hosts " 2>/dev/null; then
+        mount --bind /tmp/hosts /etc/hosts 2>/dev/null || true
+    fi
+    if [ -f /tmp/hosts ] && ! grep -q "snu-ssl.lge.com" /tmp/hosts 2>/dev/null; then
+        echo "127.0.0.1 snu.lge.com snu-dev.lge.com snu-ssl.lge.com su.lge.com su-dev.lge.com su-ssl.lge.com nsu.lge.com" >> /tmp/hosts
+        echo "::1 snu.lge.com snu-dev.lge.com snu-ssl.lge.com su.lge.com su-dev.lge.com su-ssl.lge.com nsu.lge.com" >> /tmp/hosts
+    fi
+
+    # 3. Clean any stray downloaded EPK / staging files
+    rm -rf /mnt/lg/cmn_data/swupdate/* /mnt/lg/appstore/.update /mnt/lg/appstore/swupdatefile.epk /mnt/lg/cmn_data/swupdatefile.epk /mnt/lg/cmn_data/usbupdatefile.epk 2>/dev/null || true
+
+    # 4. Enforce persistent settingsservice opt-out and purge cached NSU update state if detected
+    luna-send -n 1 luna://com.webos.settingsservice/setSystemSettings '{"category":"support","settings":{"automaticUpdate":"off","softwareUpdateEnable":"false","launchPUGuideApp":false}}' >/dev/null 2>&1 || true
+    UPD_STATUS=$(luna-send -n 1 luna://com.webos.service.update/getStatus '{}' 2>/dev/null || true)
+    if echo "$UPD_STATUS" | grep -qE '"platformUpgrade":[[:space:]]*true|"nsuImageSize":[[:space:]]*[1-9]'; then
+        log_msg "Purging cached OTA/Re:New update metadata from com.webos.service.update"
+        luna-send -n 1 luna://com.webos.service.update/cancelUpdate '{}' >/dev/null 2>&1 || true
+        luna-send -n 1 luna://com.webos.service.update/deleteUpdateInfo '{}' >/dev/null 2>&1 || true
+        killall update 2>/dev/null || true
+    fi
+}
+
+# Run immediately at daemon startup (closes early-boot race before 62s notification window)
+enforce_ota_update_block
+
 # System-level RAM, Swap & Ad/Bloatware optimizations for 1.2GB RAM webOS TV
 optimize_tv_system() {
+    # 0. Re-verify OTA update block & settingsservice persistence
+    enforce_ota_update_block
+
     # 1. Tune Linux VM: reduce swap aggressiveness (from 100 to 60) and reclaim unused FAT32 dentry cache faster
     sysctl -w vm.swappiness=60 vm.vfs_cache_pressure=120 >/dev/null 2>&1 || true
 
@@ -55,7 +98,7 @@ optimize_tv_system() {
     # NOTE: Never kill -9 WebAppMgr renderer processes (e.g. amazon.alexapr), as WAM WEBPROC_CRASH
     # respawns them and calls WebOSPreferenceHost::SetIsFocused(true), stealing Wayland keyboard focus.
     killall -9 admanager 2>/dev/null || true
-    for BLOAT_APP in com.webos.app.home com.webos.app.lgchannels yandex.alice amazon.alexapr; do
+    for BLOAT_APP in com.webos.app.home com.webos.app.lgchannels com.webos.app.renewupdate yandex.alice amazon.alexapr; do
         luna-send -n 1 luna://com.webos.applicationManager/closeByAppId "{\"id\":\"$BLOAT_APP\"}" >/dev/null 2>&1 || true
     done
 
@@ -137,6 +180,7 @@ touch /tmp/tv_boot_pending
                     if [ -f /tmp/tv_is_standby ]; then
                         rm -f /tmp/tv_is_standby
                         log_msg "Standby resume detected"
+                        enforce_ota_update_block &
                         sleep 2
                         if TARGET=$(read_power_on_target); then
                             log_msg "Standby launching: $TARGET"
@@ -164,6 +208,15 @@ while true; do
                     luna-send -n 1 luna://com.webos.applicationManager/setDefaultApp '{"category":"home","appId":"io.freemytv"}' >/dev/null 2>&1 || true
                     luna-send -n 1 luna://com.webos.applicationManager/launch '{"id":"io.freemytv"}' >/dev/null 2>&1
                     (sleep 1; luna-send -n 1 luna://com.webos.applicationManager/closeByAppId '{"id":"com.webos.app.home"}' >/dev/null 2>&1) &
+                fi
+                ;;
+            *'"appId":"com.webos.app.renewupdate"'*)
+                NOW_TS=$(date +%s 2>/dev/null || echo 0)
+                if [ $((NOW_TS - LAST_HOME_TS)) -ge 1 ]; then
+                    LAST_HOME_TS=$NOW_TS
+                    log_msg "Blocked webOS Re:New update prompt -> Redirecting to Free My TV"
+                    luna-send -n 1 luna://com.webos.applicationManager/launch '{"id":"io.freemytv"}' >/dev/null 2>&1
+                    (sleep 1; luna-send -n 1 luna://com.webos.applicationManager/closeByAppId '{"id":"com.webos.app.renewupdate"}' >/dev/null 2>&1) &
                 fi
                 ;;
             *'"appId":"com.webos.app.livetv"'*)
