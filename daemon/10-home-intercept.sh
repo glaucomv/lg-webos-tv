@@ -38,13 +38,19 @@ log_msg "Interceptor & Power-on daemon started"
 
 # Multi-layer OTA & webOS Re:New firmware update blocker (protects root & custom launcher)
 enforce_ota_update_block() {
-    # 1. Persist webosbrew & native NSU opt-out flags on flash (effective before init.d runs on next boot)
+    # 1. Persist webosbrew & native NSU pre-boot sinkhole flags on flash (active at 0s on cold boot,
+    #    before update.service starts at ~38s and before webosbrew mounts /etc/hosts at ~60s)
     if [ ! -f /var/luna/preferences/webosbrew_block_updates ]; then
         echo 1 > /var/luna/preferences/webosbrew_block_updates 2>/dev/null || true
     fi
+    mkdir -p /mnt/lg/cmn_data/update 2>/dev/null || true
     if [ ! -f /mnt/lg/cmn_data/update/.disagreeAutoUpdate ]; then
-        mkdir -p /mnt/lg/cmn_data/update 2>/dev/null || true
         touch /mnt/lg/cmn_data/update/.disagreeAutoUpdate 2>/dev/null || true
+    fi
+    if [ ! -f /mnt/lg/cmn_data/update/.nsuServerTypeNetwork ] || [ -f /mnt/lg/cmn_data/update/.nsuServerTypeSDP ] || [ -f /mnt/lg/cmn_data/update/.nsuServerTypeOrigin ] || [ -f /mnt/lg/cmn_data/update/.nsuServerTypeTest ]; then
+        rm -f /mnt/lg/cmn_data/update/.nsuServerTypeSDP /mnt/lg/cmn_data/update/.nsuServerTypeOrigin /mnt/lg/cmn_data/update/.nsuServerTypeTest 2>/dev/null || true
+        touch /mnt/lg/cmn_data/update/.nsuServerTypeNetwork 2>/dev/null || true
+        luna-send -n 1 luna://com.webos.service.update/setServerType '{"type":"networkupdate"}' >/dev/null 2>&1 || true
     fi
 
     # 2. Ensure /etc/hosts is bind-mounted and blocks all LG OTA/NSU/FOTA update domains immediately
@@ -62,15 +68,16 @@ enforce_ota_update_block() {
     # 3. Clean any stray downloaded EPK / staging files
     rm -rf /mnt/lg/cmn_data/swupdate/* /mnt/lg/appstore/.update /mnt/lg/appstore/swupdatefile.epk /mnt/lg/cmn_data/swupdatefile.epk /mnt/lg/cmn_data/usbupdatefile.epk 2>/dev/null || true
 
-    # 4. Enforce persistent settingsservice opt-out and purge cached NSU update state if detected
-    luna-send -n 1 luna://com.webos.settingsservice/setSystemSettings '{"category":"support","settings":{"automaticUpdate":"off","softwareUpdateEnable":"false","launchPUGuideApp":false}}' >/dev/null 2>&1 || true
+    # 4. Purge any cached NSU update state & close update alerts immediately, then enforce settingsservice opt-out
     UPD_STATUS=$(luna-send -n 1 luna://com.webos.service.update/getStatus '{}' 2>/dev/null || true)
     if echo "$UPD_STATUS" | grep -qE '"platformUpgrade":[[:space:]]*true|"nsuImageSize":[[:space:]]*[1-9]'; then
         log_msg "Purging cached OTA/Re:New update metadata from com.webos.service.update"
         luna-send -n 1 luna://com.webos.service.update/cancelUpdate '{}' >/dev/null 2>&1 || true
         luna-send -n 1 luna://com.webos.service.update/deleteUpdateInfo '{}' >/dev/null 2>&1 || true
+        luna-send -n 1 luna://com.webos.notification/closeAllAlerts '{}' >/dev/null 2>&1 || true
         killall update 2>/dev/null || true
     fi
+    luna-send -n 1 luna://com.webos.settingsservice/setSystemSettings '{"category":"support","settings":{"automaticUpdate":"off","softwareUpdateEnable":"false","launchPUGuideApp":false}}' >/dev/null 2>&1 || true
 }
 
 # Run immediately at daemon startup (closes early-boot race before 62s notification window)
