@@ -83,11 +83,12 @@ def deploy():
 
     intercept_src = os.path.join(ROOT_DIR, "daemon", "10-home-intercept.sh")
     if os.path.exists(intercept_src):
-        print("Updating 10-home-intercept.sh daemon on TV...")
+        print("Updating and restarting 10-home-intercept.sh daemon on TV...")
+        telnet_cmd("pkill -9 -f 10-home-intercept.sh 2>/dev/null; killall -9 luna-send 2>/dev/null; rm -f /tmp/tv_boot_pending /tmp/tv_is_standby /tmp/home_intercept_last_cs /tmp/renew_intercept_last_cs", timeout=6)
         telnet_cmd(f"curl -s -f -o /var/lib/webosbrew/init.d/10-home-intercept.sh http://{HOST_IP}:{PORT}/daemon/10-home-intercept.sh && sed -i 's/\\r$//' /var/lib/webosbrew/init.d/10-home-intercept.sh && chmod +x /var/lib/webosbrew/init.d/10-home-intercept.sh", timeout=8)
-        telnet_cmd("luna-send -n 1 luna://com.webos.applicationManager/setDefaultApp '{\"category\":\"home\",\"appId\":\"io.freemytv\"}' >/dev/null 2>&1 || true", timeout=5)
-        telnet_cmd("luna-send -n 1 luna://com.webos.service.config/setConfigs '{\"configs\":{\"com.webos.applicationManager.keepAliveApps\":[\"io.freemytv\",\"com.webos.app.livemenu\",\"com.webos.app.voice\"]}}' >/dev/null 2>&1 || true", timeout=5)
-        for bloat_app in ("com.webos.app.home", "com.webos.app.lgchannels", "yandex.alice", "amazon.alexapr"):
+        telnet_cmd("/var/lib/webosbrew/init.d/10-home-intercept.sh", timeout=6)
+        time.sleep(0.8)
+        for bloat_app in ("com.webos.app.home", "com.webos.app.tnativehome", "com.webos.app.lgchannels", "yandex.alice", "amazon.alexapr"):
             telnet_cmd(f"luna-send -n 1 luna://com.webos.applicationManager/closeByAppId '{{\"id\":\"{bloat_app}\"}}' >/dev/null 2>&1 || true", timeout=5)
 
     print("Launching Free My TV...")

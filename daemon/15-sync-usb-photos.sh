@@ -63,7 +63,8 @@ sync_from_usb() {
         USB_CACHE="$SRC_DIR/.personal_manifest.json"
 
         # Fast path (< 0.01s): restore cached manifest directly from USB pendrive
-        if [ "$FORCE_RESCAN" -eq 0 ] && [ -s "$USB_CACHE" ] && grep -q '"' "$USB_CACHE" 2>/dev/null; then
+        # Auto-invalidate cache if the USB folder mtime is newer (user added/removed photos)
+        if [ "$FORCE_RESCAN" -eq 0 ] && [ -s "$USB_CACHE" ] && [ ! "$SRC_DIR" -nt "$USB_CACHE" ] && grep -q '"' "$USB_CACHE" 2>/dev/null; then
             cp "$USB_CACHE" "$MANIFEST_FILE.tmp" && mv "$MANIFEST_FILE.tmp" "$MANIFEST_FILE"
             chmod 644 "$MANIFEST_FILE"
             return 0
@@ -75,7 +76,7 @@ sync_from_usb() {
             print "["
             first = 1
         }
-        /\.(jpg|jpeg|png|JPG|JPEG|PNG)$/ && !/^\./ && !/["\\]/ {
+        /\.(jpg|jpeg|png|webp|JPG|JPEG|PNG|WEBP)$/ && !/^\./ && !/["\\]/ {
             if (!first) printf ",\n"
             first = 0
             printf "  \"%s\"", $0

@@ -1,8 +1,10 @@
 #!/bin/sh
 # /var/lib/webosbrew/init.d/10-home-intercept.sh
-# LG webOS Home Interceptor & Power-On App Manager
+# LG webOS Home Interceptor, Keep-Alive & Power-On App Manager
 
 LOG_FILE="/tmp/home-intercept.log"
+INTERCEPT_TS_FILE="/tmp/home_intercept_last_cs"
+RENEW_TS_FILE="/tmp/renew_intercept_last_cs"
 
 log_msg() {
     # Rotate log in /tmp (RAM) if it exceeds 32 KB
@@ -13,6 +15,19 @@ log_msg() {
         fi
     fi
     echo "[$(date)] $1" >> "$LOG_FILE"
+}
+
+# Monotonic centiseconds from /proc/uptime with zero external forks (octal-safe)
+now_cs() {
+    IFS='. ' read -r _s _cs _rest < /proc/uptime 2>/dev/null || { echo 0; return; }
+    _s=${_s:-0}
+    _cs=${_cs:-00}
+    if [ "$_s" = "0" ]; then
+        _cs=${_cs#0}
+        echo "${_cs:-0}"
+    else
+        echo "${_s}${_cs}"
+    fi
 }
 
 read_power_on_target() {
@@ -80,13 +95,66 @@ enforce_ota_update_block() {
     luna-send -n 1 luna://com.webos.settingsservice/setSystemSettings '{"category":"support","settings":{"automaticUpdate":"off","softwareUpdateEnable":"false","launchPUGuideApp":false}}' >/dev/null 2>&1 || true
 }
 
-# Run immediately at daemon startup (closes early-boot race before 62s notification window)
+# Bind native Home key directly to Free My TV, keep it resident in RAM (HomeGroup/KeepOnLaunchEx),
+# and prevent LG Home / LG Channels from preloading and wasting memory.
+enforce_home_default() {
+    # 1. Native webOS Home key target (surface-manager -> launchDefaultApp category "home")
+    luna-send -n 1 luna://com.webos.applicationManager/setDefaultApp '{"category":"home","appId":"io.freemytv"}' >/dev/null 2>&1 || true
+
+    # 2. Keep Free My TV resident across app switches (replaces com.webos.app.home in memchute)
+    #    and block periodic preload of LG Home / LG Channels / Voice bloat
+    luna-send -n 1 luna://com.webos.service.config/setConfigs '{"configs":{"com.webos.applicationManager.keepAliveApps":["io.freemytv","com.webos.app.livemenu","com.webos.app.voice"],"com.webos.memorymanager.HomeGroup":["io.freemytv"],"com.webos.memorymanager.KeepOnLaunchEx":["io.freemytv","com.webos.app.familycare"],"com.webos.memorymanager.BlockPreloadTarget":["com.webos.app.home","com.webos.app.tnativehome","com.webos.app.seniorhome","com.webos.app.lgchannels","yandex.alice","amazon.alexapr"],"com.webos.memorymanager.KeepAppHib":[]}}' >/dev/null 2>&1 || true
+
+    # 3. Disable periodic preload of LG Home & LG Channels in webos-preload-manager (expects singular "application")
+    for PRELOAD_BLOAT in com.webos.app.home com.webos.app.tnativehome com.webos.app.lgchannels; do
+        luna-send -n 1 luna://com.webos.service.preloadmanager/setPreloadPolicy "{\"application\":{\"id\":\"$PRELOAD_BLOAT\",\"isEnabled\":false}}" >/dev/null 2>&1 || true
+    done
+}
+
+# Instant non-blocking interception: launches Free My TV and closes LG Home in parallel
+intercept_to_home() {
+    TARGET_APP="$1"
+    REASON="$2"
+    TS_FILE="$INTERCEPT_TS_FILE"
+    if [ "$TARGET_APP" = "com.webos.app.renewupdate" ]; then
+        TS_FILE="$RENEW_TS_FILE"
+    fi
+
+    NOW_CS=$(now_cs)
+    LAST_CS=0
+    if [ -f "$TS_FILE" ]; then
+        read -r LAST_CS < "$TS_FILE" 2>/dev/null || LAST_CS=0
+    fi
+    # 1.2s deduplication window coordinating getAppLifeEvents + getForegroundAppInfo
+    # prevents duplicate overlapping launch calls while io.freemytv is mid-transition
+    if [ $((NOW_CS - LAST_CS)) -lt 120 ] && [ "$NOW_CS" -ge "$LAST_CS" ]; then
+        return 0
+    fi
+    echo "$NOW_CS" > "$TS_FILE" 2>/dev/null || true
+
+    log_msg "Intercepted $TARGET_APP ($REASON) -> Launching Free My TV"
+
+    (
+        luna-send -n 1 luna://com.webos.applicationManager/launch '{"id":"io.freemytv","params":{"launchType":"homeKey","activateType":"home"}}' >/dev/null 2>&1 &
+        luna-send -n 1 luna://com.webos.applicationManager/closeByAppId "{\"id\":\"$TARGET_APP\"}" >/dev/null 2>&1 &
+        if [ "$TARGET_APP" != "com.webos.app.renewupdate" ]; then
+            luna-send -n 1 luna://com.webos.applicationManager/setDefaultApp '{"category":"home","appId":"io.freemytv"}' >/dev/null 2>&1 &
+        fi
+        # Second close pass after transition settles to catch any late surface
+        sleep 0.4 2>/dev/null || sleep 1
+        luna-send -n 1 luna://com.webos.applicationManager/closeByAppId "{\"id\":\"$TARGET_APP\"}" >/dev/null 2>&1 || true
+    ) &
+}
+
+# Run immediately at daemon startup (closes early-boot race before notifications & Home presses)
 enforce_ota_update_block
+enforce_home_default
 
 # System-level RAM, Swap & Ad/Bloatware optimizations for 1.2GB RAM webOS TV
 optimize_tv_system() {
-    # 0. Re-verify OTA update block & settingsservice persistence
+    # 0. Re-verify OTA update block & Home default/memory persistence
     enforce_ota_update_block
+    enforce_home_default
 
     # 1. Tune Linux VM: reduce swap aggressiveness (from 100 to 60) and reclaim unused FAT32 dentry cache faster
     sysctl -w vm.swappiness=60 vm.vfs_cache_pressure=120 >/dev/null 2>&1 || true
@@ -97,19 +165,15 @@ optimize_tv_system() {
         echo "::1 ad.lgappstv.com ibs.lgappstv.com yumenetworks.com smartclip.net smartclip.com lal.lgappstv.com cdpbeacon.lgtvsdp.com" >> /tmp/hosts
     fi
 
-    # 3. Register Free My TV as the native webOS Default Home App & Keep-Alive app so the Home button never opens LG Home
-    luna-send -n 1 luna://com.webos.applicationManager/setDefaultApp '{"category":"home","appId":"io.freemytv"}' >/dev/null 2>&1 || true
-    luna-send -n 1 luna://com.webos.service.config/setConfigs '{"configs":{"com.webos.applicationManager.keepAliveApps":["io.freemytv","com.webos.app.livemenu","com.webos.app.voice"]}}' >/dev/null 2>&1 || true
-
-    # 4. Stop LG admanager daemon and close background bloatware web apps & native LG Home if running
+    # 3. Stop LG admanager daemon and close background bloatware web apps & native LG Home if running
     # NOTE: Never kill -9 WebAppMgr renderer processes (e.g. amazon.alexapr), as WAM WEBPROC_CRASH
     # respawns them and calls WebOSPreferenceHost::SetIsFocused(true), stealing Wayland keyboard focus.
     killall -9 admanager 2>/dev/null || true
-    for BLOAT_APP in com.webos.app.home com.webos.app.lgchannels com.webos.app.renewupdate yandex.alice amazon.alexapr; do
+    for BLOAT_APP in com.webos.app.home com.webos.app.tnativehome com.webos.app.lgchannels com.webos.app.renewupdate yandex.alice amazon.alexapr; do
         luna-send -n 1 luna://com.webos.applicationManager/closeByAppId "{\"id\":\"$BLOAT_APP\"}" >/dev/null 2>&1 || true
     done
 
-    # 5. Sync USB photos manifest once USB storage finishes mounting
+    # 4. Sync USB photos manifest once USB storage finishes mounting
     if [ -f /media/developer/apps/usr/palm/applications/io.freemytv/daemon/15-sync-usb-photos.sh ]; then
         /bin/sh /media/developer/apps/usr/palm/applications/io.freemytv/daemon/15-sync-usb-photos.sh >/dev/null 2>&1 || true
     fi
@@ -155,7 +219,7 @@ heal_mrcu_bluetooth_if_stuck() {
 (
     sleep 6
     optimize_tv_system
-    # Second pass after late-boot overlay apps (Alexa, Alice, LG Channels) spawn around 45-70s
+    # Second pass after late-boot overlay apps (Alexa, Alice, LG Channels, LG Home preload) spawn around 45-70s
     sleep 70
     optimize_tv_system
 ) &
@@ -187,7 +251,11 @@ touch /tmp/tv_boot_pending
                     if [ -f /tmp/tv_is_standby ]; then
                         rm -f /tmp/tv_is_standby
                         log_msg "Standby resume detected"
-                        enforce_ota_update_block &
+                        (
+                            enforce_ota_update_block
+                            enforce_home_default
+                            luna-send -n 1 luna://com.webos.applicationManager/closeByAppId '{"id":"com.webos.app.home"}' >/dev/null 2>&1 || true
+                        ) &
                         sleep 2
                         if TARGET=$(read_power_on_target); then
                             log_msg "Standby launching: $TARGET"
@@ -201,30 +269,54 @@ touch /tmp/tv_boot_pending
     done
 ) &
 
-# 3. Foreground app listener: handles Home button + Cold boot trigger
-LAST_HOME_TS=0
+# 3a. Pre-render lifecycle listener: catches LG Home / Re:New at splash/launch BEFORE first frame paints
+(
+    while true; do
+        luna-send -i luna://com.webos.applicationManager/getAppLifeEvents '{"subscribe":true}' 2>/dev/null | while read -r line; do
+            case "$line" in
+                *'"appId":"com.webos.app.home"'*|*'"appId":"com.webos.app.tnativehome"'*)
+                    TARGET_HOME="com.webos.app.home"
+                    case "$line" in
+                        *'"appId":"com.webos.app.tnativehome"'*) TARGET_HOME="com.webos.app.tnativehome" ;;
+                    esac
+                    case "$line" in
+                        *'"event":"preload"'*|*'"preload":true'*|*'"preload":"full"'*|*'"preload":"partial"'*|*'"preload":"semi-full"'*|*'"preload":"criu"'*|*'"reason":"preload"'*)
+                            # Background preload only: silently terminate LG Home without interrupting foreground media
+                            (luna-send -n 1 luna://com.webos.applicationManager/closeByAppId "{\"id\":\"$TARGET_HOME\"}" >/dev/null 2>&1) &
+                            ;;
+                        *'"event":"splash"'*|*'"event":"launch"'*|*'"event":"relaunch"'*|*'"event":"foreground"'*)
+                            rm -f /tmp/tv_boot_pending
+                            intercept_to_home "$TARGET_HOME" "lifecycle"
+                            ;;
+                    esac
+                    ;;
+                *'"appId":"com.webos.app.renewupdate"'*)
+                    case "$line" in
+                        *'"event":"splash"'*|*'"event":"launch"'*|*'"event":"relaunch"'*|*'"event":"foreground"'*)
+                            intercept_to_home "com.webos.app.renewupdate" "lifecycle"
+                            ;;
+                    esac
+                    ;;
+            esac
+        done
+        sleep 1
+    done
+) &
+
+# 3b. Foreground app listener: safety net for Home / Re:New + Cold-boot LiveTV power-on trigger
 while true; do
     luna-send -i luna://com.webos.applicationManager/getForegroundAppInfo '{"subscribe":true}' 2>/dev/null | while read -r line; do
         case "$line" in
             *'"appId":"com.webos.app.home"'*)
                 rm -f /tmp/tv_boot_pending
-                NOW_TS=$(date +%s 2>/dev/null || echo 0)
-                if [ $((NOW_TS - LAST_HOME_TS)) -ge 1 ]; then
-                    LAST_HOME_TS=$NOW_TS
-                    log_msg "Detected LG Home -> Redirecting to Free My TV"
-                    luna-send -n 1 luna://com.webos.applicationManager/setDefaultApp '{"category":"home","appId":"io.freemytv"}' >/dev/null 2>&1 || true
-                    luna-send -n 1 luna://com.webos.applicationManager/launch '{"id":"io.freemytv"}' >/dev/null 2>&1
-                    (sleep 1; luna-send -n 1 luna://com.webos.applicationManager/closeByAppId '{"id":"com.webos.app.home"}' >/dev/null 2>&1) &
-                fi
+                intercept_to_home "com.webos.app.home" "foreground"
+                ;;
+            *'"appId":"com.webos.app.tnativehome"'*)
+                rm -f /tmp/tv_boot_pending
+                intercept_to_home "com.webos.app.tnativehome" "foreground"
                 ;;
             *'"appId":"com.webos.app.renewupdate"'*)
-                NOW_TS=$(date +%s 2>/dev/null || echo 0)
-                if [ $((NOW_TS - LAST_HOME_TS)) -ge 1 ]; then
-                    LAST_HOME_TS=$NOW_TS
-                    log_msg "Blocked webOS Re:New update prompt -> Redirecting to Free My TV"
-                    luna-send -n 1 luna://com.webos.applicationManager/launch '{"id":"io.freemytv"}' >/dev/null 2>&1
-                    (sleep 1; luna-send -n 1 luna://com.webos.applicationManager/closeByAppId '{"id":"com.webos.app.renewupdate"}' >/dev/null 2>&1) &
-                fi
+                intercept_to_home "com.webos.app.renewupdate" "foreground"
                 ;;
             *'"appId":"com.webos.app.livetv"'*)
                 if [ -f /tmp/tv_boot_pending ]; then
@@ -238,5 +330,5 @@ while true; do
                 ;;
         esac
     done
-    sleep 2
+    sleep 1
 done

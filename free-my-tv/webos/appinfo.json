@@ -13,6 +13,12 @@
   "disableBackHistoryAPI": true,
   "transparent": true,
   "noSplashOnLaunch": true,
+  "spinnerOnLaunch": false,
+  "checkUpdateOnLaunch": false,
+  "lockable": false,
+  "supportQuickStart": true,
+  "enablePigScreenSaver": false,
+  "requiredMemory": 40,
   "appCategory": ["home"],
   "requiredPermissions": ["applications", "applications.launcher"]
 }

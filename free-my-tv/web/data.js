@@ -51,6 +51,8 @@ var Prefs = (function () {
     weather: function () { return pick('weather', false); },
     wallpaperMode: function () { return pick('wallpaperMode', 'all'); },
     usbPhotosDir: function () { return pick('usbPhotosDir', 'auto'); },
+    saverInterval: function () { return pick('saverInterval', 12); },
+    saverIdle: function () { return pick('saverIdle', 5); },
     soundOutput: function () { return pick('soundOutput', 'external_optical'); },
     quotes: function () { return pick('quotes', false); },
     powerOnApp: function () { return pick('powerOnApp', 'com.webos.app.livetv'); },

@@ -104,7 +104,35 @@
   // Android app does with the TV art, the logo is lifted off it once: the background goes transparent and the rest is
   // cropped to the logo, which then fills the tile on the brand's color.
   var lifted = {};   // icon url -> {src, bg: [r, g, b], ink: luminance histogram} or false (keep the icon as it is)
-  var LIFT_SIZE = 120;
+  var LIFT_SIZE = 96;
+  var liftQueue = [], liftScheduled = false;
+
+  function drainLiftQueue() {
+    liftScheduled = false;
+    var processed = 0;
+    while (liftQueue.length && processed < 2) {
+      var job = liftQueue.shift();
+      if (!job.img.parentNode) continue;
+      if (lifted[job.url] === undefined) lifted[job.url] = lift(job.img);
+      if (lifted[job.url]) showLogo(job.img, job.box, job.top, job.bottom, lifted[job.url], job.own);
+      processed++;
+    }
+    if (liftQueue.length) scheduleLiftDrain();
+  }
+
+  function scheduleLiftDrain() {
+    if (liftScheduled) return;
+    liftScheduled = true;
+    if (window.requestAnimationFrame) window.requestAnimationFrame(drainLiftQueue);
+    else setTimeout(drainLiftQueue, 16);
+  }
+
+  function queueLift(img, box, top, bottom, url, own) {
+    if (lifted[url]) { showLogo(img, box, top, bottom, lifted[url], own); return; }
+    if (lifted[url] === false) return;
+    liftQueue.push({img: img, box: box, top: top, bottom: bottom, url: url, own: own});
+    scheduleLiftDrain();
+  }
 
   // sRGB (0-255) to linear light, computed once: lift() needs it for every pixel, and old TVs are slow at Math.pow.
   var LINEAR = [];
@@ -261,8 +289,7 @@
       if (lifted[url] !== false) {
         img.onload = function () {
           img.onload = null;
-          if (lifted[url] === undefined) lifted[url] = lift(img);
-          if (lifted[url]) showLogo(img, box, top, bottom, lifted[url], !k);
+          queueLift(img, box, top, bottom, url, !k);
         };
       }
       img.src = url;
@@ -487,7 +514,10 @@
     if (hint) {
       hint.textContent = '';
       el('span', 'hint-badge', hint, 'OK');
-      hint.appendChild(document.createTextNode(' ' + meta.hint));
+      hint.appendChild(document.createTextNode(meta.hint));
+      el('span', 'hint-sep', hint, '·');
+      el('span', 'hint-badge', hint, '↓');
+      hint.appendChild(document.createTextNode('Entradas e Atalhos'));
     }
 
     var previewBox = $('spot-preview-box');
@@ -512,7 +542,7 @@
       if (badgeText) badgeText.textContent = 'AO VIVO';
       if (pBadge) pBadge.style.background = 'rgba(220, 38, 38, 0.9)';
 
-      if (vid && !document.hidden && !saverOn) {
+      if (vid && !document.hidden && !saverOn && !sheetOpen() && st.zone !== Z.DRAWER) {
         if (currentLiveVideoApp !== app.id) {
           if (appImg) {
             appImg.style.display = 'block';
@@ -522,12 +552,20 @@
           livePreviewTimer = setTimeout(function () {
             livePreviewTimer = 0;
             var curApp = shelf[st.shelf] || shelf[0];
-            if (document.hidden || saverOn || !curApp || curApp.id !== 'com.webos.app.livetv') return;
+            if (document.hidden || saverOn || sheetOpen() || st.zone === Z.DRAWER || !curApp || curApp.id !== 'com.webos.app.livetv') return;
             if (appImg) appImg.style.display = 'none';
             vid.style.display = 'block';
             if (currentLiveVideoApp !== curApp.id) {
               currentLiveVideoApp = curApp.id;
               while (vid.firstChild) vid.removeChild(vid.firstChild);
+              vid.onerror = function () {
+                stopLivePreview();
+                vid.style.display = 'none';
+                if (appImg) {
+                  appImg.style.display = 'block';
+                  appImg.style.backgroundImage = 'url("wallpapers/aurora.jpg")';
+                }
+              };
               var src = document.createElement('source');
               src.src = 'tv://';
               src.type = 'service/webos-broadcast';
@@ -537,11 +575,14 @@
               var p = vid.play();
               if (p && p.catch) p.catch(function () {});
             }
-          }, 500);
+          }, 420);
         } else {
           if (appImg) appImg.style.display = 'none';
           vid.style.display = 'block';
         }
+      } else if (appImg) {
+        appImg.style.display = 'block';
+        appImg.style.backgroundImage = 'url("' + safeCssUrl(meta.preview || 'wallpapers/aurora.jpg') + '")';
       }
     } else {
       if (vid) {
@@ -594,6 +635,7 @@
       $('apps').lastChild.style.webkitTransform = $('apps').lastChild.style.transform = 'translateY(' + (-first * 239) + 'px)';
     }
     focusRows($('settings'), st.row, st.zone === Z.SETTINGS, fromHover);
+    if (settingsHint && rowsNow.length) settingsHint.textContent = (st.row + 1) + ' / ' + rowsNow.length + '  ·  ' + tr('OK or the arrows change the value.');
     focusRows($('shelfedit'), st.edit, st.zone === Z.EDIT, fromHover);
     focusRows($('langpick'), st.lang, st.zone === Z.LANG, fromHover);
     if (langHint) langHint.textContent = (st.lang + 1) + ' / ' + languageChoices().length + '  ·  ' + tr('OK picks, Back cancels.');
@@ -786,27 +828,40 @@
   var currentWallUrl = '';
   var wallFront = 'wallA';
   var wallTimer = null;
+  var wallLoadSeq = 0;
+  var wallPreImg = null;
+  var wallCleanupTimer = 0;
+  var wallErrCount = 0;
+  var wallFallbackTimer = 0;
 
+  var ambiMid = document.createElement('canvas');
+  ambiMid.width = 32;
+  ambiMid.height = 18;
+  var ambiMidCtx = ambiMid.getContext('2d');
   var ambiScratch = document.createElement('canvas');
-  ambiScratch.width = 16;
-  ambiScratch.height = 9;
+  ambiScratch.width = 10;
+  ambiScratch.height = 6;
   var ambiScratchCtx = ambiScratch.getContext('2d');
 
-  /** Desenha um fundo Ambilight ultra-suave em um canvas 64x36 (9KB RAM, 0% shader GPU). */
+  /** Desenha um fundo Ambilight suave em 2 estagios num canvas 64x36 (9KB RAM, 0% shader GPU). */
   function paintAmbilight(canvas, img, darkenAlpha) {
     if (!canvas || !img) return;
     var iw = img.naturalWidth || 1920, ih = img.naturalHeight || 1080;
     var ctx = canvas.getContext('2d'), w = canvas.width, h = canvas.height;
     try {
-      ambiScratchCtx.drawImage(img, 0, 0, iw, ih, 0, 0, 16, 9);
+      ambiMidCtx.imageSmoothingEnabled = true;
+      ambiScratchCtx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingEnabled = true;
+      ambiMidCtx.drawImage(img, 0, 0, iw, ih, 0, 0, 32, 18);
+      ambiScratchCtx.drawImage(ambiMid, 0, 0, 32, 18, 0, 0, 10, 6);
       ctx.globalAlpha = 1;
-      ctx.drawImage(ambiScratch, 0, 0, 16, 9, 0, 0, w, h);
-      ctx.globalAlpha = 0.5;
-      ctx.drawImage(ambiScratch, 0, 0, 16, 9, -2, -2, w + 4, h + 4);
-      ctx.globalAlpha = 0.35;
-      ctx.drawImage(ambiScratch, 0, 0, 16, 9, 2, 2, w - 4, h - 4);
+      ctx.drawImage(ambiScratch, 0, 0, 10, 6, 0, 0, w, h);
+      ctx.globalAlpha = 0.45;
+      ctx.drawImage(ambiScratch, 0, 0, 10, 6, -3, -2, w + 6, h + 4);
+      ctx.globalAlpha = 0.3;
+      ctx.drawImage(ambiScratch, 0, 0, 10, 6, 3, 2, w - 6, h - 4);
       ctx.globalAlpha = 1;
-      ctx.fillStyle = 'rgba(6, 8, 14, ' + (darkenAlpha !== undefined ? darkenAlpha : 0.32) + ')';
+      ctx.fillStyle = 'rgba(6, 8, 14, ' + (darkenAlpha !== undefined ? darkenAlpha : 0.3) + ')';
       ctx.fillRect(0, 0, w, h);
     } catch (e) {}
   }
@@ -817,15 +872,24 @@
     var nextEl = $(next), frontEl = $(wallFront);
     if (!nextEl || !frontEl) return;
 
+    var seq = ++wallLoadSeq;
+    if (wallPreImg) {
+      wallPreImg.onload = wallPreImg.onerror = null;
+      wallPreImg.src = '';
+    }
     var img = new Image();
+    wallPreImg = img;
     img.onload = function () {
-      img.onload = null;
+      img.onload = img.onerror = null;
+      if (seq !== wallLoadSeq) return;
+      wallPreImg = null;
+      wallErrCount = 0;
       var iw = img.naturalWidth || 1920, ih = img.naturalHeight || 1080;
       var aspect = iw / ih;
       var ambi = nextEl.querySelector('.wall-ambilight');
       var fg = nextEl.querySelector('.wall-fg');
       if (fg) {
-        if (aspect < 1.55 && ambi) {
+        if ((aspect < 1.55 || aspect > 2.2) && ambi) {
           paintAmbilight(ambi, img, 0.28);
           ambi.style.display = 'block';
           fg.className = 'wall-fg contain';
@@ -839,7 +903,27 @@
       }
       setClass(nextEl, 'on', true);
       setClass(frontEl, 'on', false);
+      var oldEl = frontEl;
       wallFront = next;
+      clearTimeout(wallCleanupTimer);
+      wallCleanupTimer = setTimeout(function () {
+        if (wallFront === oldEl.id) return;
+        var oldFg = oldEl.querySelector('.wall-fg');
+        if (oldFg) oldFg.style.backgroundImage = 'none';
+        else oldEl.style.backgroundImage = 'none';
+      }, 1950);
+    };
+    img.onerror = function () {
+      img.onload = img.onerror = null;
+      if (seq !== wallLoadSeq) return;
+      wallPreImg = null;
+      wallErrCount++;
+      if (wallErrCount < 3) {
+        setTimeout(nextWallpaper, 200);
+      } else if (url !== 'wallpapers/aurora.jpg') {
+        wallErrCount = 0;
+        setWallpaper('wallpapers/aurora.jpg');
+      }
     };
     img.src = url;
   }
@@ -888,7 +972,9 @@
                 loadedCount = filtered.length;
                 wallDeck = [];
                 saverDeck = [];
-                nextWallpaper();
+                clearTimeout(wallFallbackTimer);
+                wallFallbackTimer = 0;
+                if (!currentWallUrl || Prefs.wallpaperMode() === 'personal' || retried) nextWallpaper();
                 if (st.zone === Z.SETTINGS) renderSettings();
               }
             }
@@ -900,6 +986,7 @@
           });
           return;
         }
+        if (loadedCount === 0 && !currentWallUrl) nextWallpaper();
         if (done) done(loadedCount);
       };
       xhr.onerror = xhr.ontimeout = function () {
@@ -909,10 +996,12 @@
           });
           return;
         }
+        if (!currentWallUrl) nextWallpaper();
         if (done) done(0);
       };
       xhr.send();
     } catch (e) {
+      if (!currentWallUrl) nextWallpaper();
       if (done) done(0);
     }
   }
@@ -930,11 +1019,17 @@
   }
 
   function initWallpaper() {
-    var list = getActiveWallpapers();
-    if (list && list.length) {
+    startWallpaperTimer();
+    if (Prefs.wallpaperMode() === 'curated') {
       nextWallpaper();
-      startWallpaperTimer();
+      loadPersonalManifest();
+      return;
     }
+    // Load local manifest first (~15ms) to avoid decoding two full-HD wallpapers back-to-back at boot
+    wallFallbackTimer = setTimeout(function () {
+      wallFallbackTimer = 0;
+      if (!currentWallUrl) nextWallpaper();
+    }, 260);
     loadPersonalManifest();
   }
 
@@ -1006,8 +1101,9 @@
     var w = Data.weather;
     var iconEl = wb.querySelector('.wx-icon');
     if (iconEl) {
-      iconEl.className = 'wx-icon sym';
-      sym(Data.symbol(w.code, w.isDay), iconEl);
+      var maskUrl = 'url(symbols/' + Data.symbol(w.code, w.isDay) + '.png)';
+      iconEl.style.webkitMaskImage = maskUrl;
+      iconEl.style.maskImage = maskUrl;
     }
     var tempEl = wb.querySelector('.wx-temp');
     if (tempEl) tempEl.textContent = Data.degrees(w.temp);
@@ -1021,9 +1117,10 @@
     c.lastChild.textContent = formatDate('format|EEEE, MMMM d', d.getTime());
   }
 
-  /** On the minute, so the clock never runs late (the 30-second refresh could, by up to 30 s). */
+  /** On the minute, so both Home and Photo Frame clocks never drift behind by up to 30 s. */
   function tickClock() {
     renderClock();
+    if (saverOn && activeSaverClock) tickSaverClock(activeSaverClock);
     setTimeout(tickClock, 60000 - Date.now() % 60000 + 50);
   }
 
@@ -1068,6 +1165,7 @@
       arrow.style.top = (pad + th / 2 - 8.5) + 'px';
     }
     placeTiles();
+    lastShelfSig = computeShelfSig();
   }
 
   /** The row slides (a transform on #tiles, which old TVs animate), and the apps it takes past the glass fade out. */
@@ -1128,6 +1226,7 @@
       xPos += tw + gap;
     }
     renderPanels();
+    lastDrawerSig = computeDrawerSig();
     updateFocus();
   }
 
@@ -1198,6 +1297,7 @@
 
   function openDrawer() {
     if (!drawerItems.length) return;
+    stopLivePreview();
     var tiles = $('tiles').children;
     st.zone = Z.DRAWER;
     st.drawer = Math.min(drawerItems.length - 1, nearest(document.querySelectorAll('#drawer .key'), centerX(tiles[st.shelf])));
@@ -1209,6 +1309,7 @@
     st.zone = Z.SHELF;
     if (shelf.length) st.shelf = nearest($('tiles').children, centerX(keys[st.drawer]));
     updateFocus();
+    if (!document.hidden && !saverOn && shelf.length) updateSpotlight(true);
   }
 
   // MARK: - All Apps
@@ -1229,6 +1330,7 @@
   }
 
   function openApps() {
+    stopLivePreview();
     renderApps();
     st.zone = Z.APPS;
     st.grid = 0;
@@ -1247,14 +1349,28 @@
     setClass($('langpick'), 'open', false);
     setClass($('poweronpick'), 'open', false);
     setClass($('usbpick'), 'open', false);
+    settingsHint = null;
     langHint = null;
     poweronHint = null;
     usbHint = null;
     st.zone = Z.SHELF;
     updateFocus();
+    if (!document.hidden && !saverOn && shelf.length) updateSpotlight(true);
   }
 
   // MARK: - Home Settings
+
+  var SAVER_INTERVALS = [8, 12, 20, 30, 60];
+  var SAVER_IDLES = [0, 3, 5, 10, 15];
+
+  function saverIntervalLabel() {
+    return Prefs.saverInterval() + 's';
+  }
+
+  function saverIdleLabel() {
+    var mins = Prefs.saverIdle();
+    return mins > 0 ? (mins + ' min') : 'Desligado';
+  }
 
   function settingRows() {
     var unit = Prefs.temperature(), theme = Prefs.theme();
@@ -1270,10 +1386,14 @@
         step: function (d) { if (d >= 0) openUsbPicker(); }},
       {label: 'Modo Porta-Retratos', value: 'Iniciar Agora', opens: true,
         step: function (d) { if (d >= 0) { closeSheets(); showSaver(); } }},
+      {label: 'Intervalo das Fotos', value: saverIntervalLabel(),
+        step: function (d) { cycle('saverInterval', SAVER_INTERVALS, Prefs.saverInterval(), d); }},
+      {label: 'Descanso Automático', value: saverIdleLabel(),
+        step: function (d) { cycle('saverIdle', SAVER_IDLES, Prefs.saverIdle(), d); }},
       {label: 'Saída de Áudio', value: audioOutputName(currentAudioMode), audio: true,
         step: function (d) { cycleAudioOutput(d); }},
       {label: tr('Temperature'), value: unit === 'C' ? '°C' : unit === 'F' ? '°F' : tr('unit|Automatic'),
-        step: function (d) { cycle('temperature', ['auto', 'C', 'F'], unit, d); renderPanels(); }},
+        step: function (d) { cycle('temperature', ['auto', 'C', 'F'], unit, d); renderPanels(); updateWeatherBadge(); }},
       {label: tr('Theme'), value: theme === 'light' ? tr('Light') : theme === 'dark' ? tr('Dark') : auto,
         step: function (d) { cycle('theme', ['auto', 'light', 'dark'], theme, d); checkNight(); }},
       {label: tr('Weather widget') || 'Previsão do Tempo', toggle: Prefs.weather(),
@@ -1306,6 +1426,7 @@
   }
 
   var rowsNow = [];
+  var settingsHint = null;
 
   function renderSettings() {
     var box = $('settings').firstChild;
@@ -1327,12 +1448,13 @@
       }
       hover(row, Z.SETTINGS, i);
     }
-    el('div', 'hint', box, tr('OK or the arrows change the value.'));
+    settingsHint = el('div', 'hint', box, tr('OK or the arrows change the value.'));
     updateFocus();
   }
 
   function openSettings(keepRow) {
     lastZoneSwitchAt = Date.now();
+    stopLivePreview();
     setClass($('apps'), 'open', false);
     setClass($('shelfedit'), 'open', false);
     setClass($('langpick'), 'open', false);
@@ -1753,7 +1875,11 @@
         else if (dy > 0) { openDrawer(); return; }
         else if (dy < 0) {
           if (cards.length) { st.zone = Z.CARDS; st.card = nearest(cardNodes, centerX(tiles[st.shelf])); }
-          else { st.zone = Z.TOP; st.top = 3; }
+          else {
+            var topBtns = $('buttons').children;
+            st.zone = Z.TOP;
+            st.top = topBtns.length ? (3 + nearest(topBtns, centerX(tiles[st.shelf]))) : 3;
+          }
         }
         break;
       case Z.CARDS:
@@ -1765,7 +1891,9 @@
         if (dx) {
           st.top = Math.max(3, Math.min(6, st.top + dx));
         } else if (dy > 0) {
+          var activeBtn = $('buttons').children[st.top - 3];
           st.zone = Z.SHELF;
+          if (shelf.length && activeBtn) st.shelf = nearest(tiles, centerX(activeBtn));
         }
         break;
       case Z.DRAWER:
@@ -1830,8 +1958,21 @@
 
   /** The pointer focuses what it's over (the Magic Remote, or a mouse when previewing). */
   function hover(node, zone, index) {
-    node.onmouseover = function () {
+    function onPoint() {
       if (saverOn) return;
+      // Fast O(1) exit for frequent Magic Remote mousemove events over already focused element
+      if (st.zone === zone && hasClass(node, 'focus')) {
+        if ((zone === Z.SHELF && st.shelf === index) ||
+            (zone === Z.TOP && st.top === index) ||
+            (zone === Z.DRAWER && st.drawer === index) ||
+            (zone === Z.SETTINGS && st.row === index) ||
+            (zone === Z.APPS && st.grid === index) ||
+            (zone === Z.EDIT && st.edit === index) ||
+            (zone === Z.LANG && st.lang === index) ||
+            (zone === Z.POWERON && st.poweron === index) ||
+            (zone === Z.USB && st.usb === index) ||
+            (zone === Z.CARDS && st.card === index)) return;
+      }
       var isSheetZone = (zone === Z.APPS || zone === Z.SETTINGS || zone === Z.EDIT || zone === Z.LANG || zone === Z.POWERON || zone === Z.USB);
       if (sheetOpen()) {
         if (st.zone !== zone) return;
@@ -1841,18 +1982,6 @@
       if (zone === Z.DRAWER && st.zone !== Z.DRAWER) return;
       if (zone !== Z.DRAWER && st.zone === Z.DRAWER && zone !== Z.SHELF) return;
       if (zone === Z.SHELF && st.zone === Z.DRAWER) closeDrawer();
-      var prevZone = st.zone;
-      var sameIndex = (zone === Z.TOP && st.top === index) ||
-                      (zone === Z.CARDS && st.card === index) ||
-                      (zone === Z.SHELF && st.shelf === index) ||
-                      (zone === Z.DRAWER && st.drawer === index) ||
-                      (zone === Z.APPS && st.grid === index) ||
-                      (zone === Z.SETTINGS && st.row === index) ||
-                      (zone === Z.EDIT && st.edit === index) ||
-                      (zone === Z.LANG && st.lang === index) ||
-                      (zone === Z.POWERON && st.poweron === index) ||
-                      (zone === Z.USB && st.usb === index);
-      if (prevZone === zone && sameIndex && hasClass(node, 'focus')) return;
       st.zone = zone;
       if (zone === Z.TOP) { st.top = index; if (index < 3) selectTab(index); }
       else if (zone === Z.CARDS) st.card = index;
@@ -1865,13 +1994,13 @@
       else if (zone === Z.POWERON) st.poweron = index;
       else if (zone === Z.USB) st.usb = index;
       updateFocus(true);
-    };
-    node.onmouseenter = node.onmouseover;
-    node.onmousemove = node.onmouseover;
+    }
+    node.onmouseenter = onPoint;
+    node.onmousemove = onPoint;
     node.onclick = function (e) {
       if (e && e.stopPropagation) e.stopPropagation();
       if (sheetOpen() && st.zone !== zone) return;
-      node.onmouseover();
+      onPoint();
       activate();
     };
   }
@@ -1900,7 +2029,7 @@
     try { localStorage.setItem('fmtv.night', night ? 'true' : 'false'); } catch (e) {}   // for index.html, next start
   }
 
-  var saverOn = false, idleAt = Date.now(), saverTimer = 0, SAVER_AFTER = 5 * 60000;
+  var saverOn = false, idleAt = Date.now(), saverTimer = 0;
   var saverDeck = [];
   var lastSaverUrl = '';
   var saverHistory = [];
@@ -1908,15 +2037,27 @@
   var saverPaused = false;
   var saverHudHidden = false;
   var saverCtrlTimer = 0;
+  var saverLoadSeq = 0;
+  var saverPreImg = null;
+  var saverNextImg = null;
+  var saverPreloadTimer = 0;
+  var saverCleanupTimer = 0;
+  var saverLoadHintTimer = 0;
+  var saverShiftTimer = 0;
+  var saverErrCount = 0;
+  var saverPhotoCount = 0;
+  var activeSaverClock = null;
   var saverStepFn = null, saverPauseFn = null, saverHudFn = null, saverFlashFn = null;
+
+  var MONTHS_SHORT_PT = ['jan', 'fev', 'mar', 'abr', 'mai', 'jun', 'jul', 'ago', 'set', 'out', 'nov', 'dez'];
 
   /** The screensaver's photos: picks with an app on the TV. */
   function saverPhotos() {
     return Data.showcase().filter(function (p) { return p.backdrop && Data.appFor(p.app); });
   }
 
-  function nextSaverPhoto(list) {
-    if (!list || !list.length) return null;
+  function ensureSaverDeck(list) {
+    if (!list || !list.length) return;
     if (!saverDeck.length) {
       saverDeck = shuffle(list);
       if (saverDeck.length > 1 && saverDeck[0].url === lastSaverUrl) {
@@ -1926,15 +2067,33 @@
         saverDeck[swapIdx] = tmp;
       }
     }
+  }
+
+  function nextSaverPhoto(list) {
+    if (!list || !list.length) return null;
+    ensureSaverDeck(list);
     var pick = saverDeck.shift();
     if (pick) lastSaverUrl = pick.url;
     return pick;
   }
 
+  function peekNextSaverPhoto(list) {
+    if (!list || !list.length) return null;
+    ensureSaverDeck(list);
+    return saverDeck.length ? saverDeck[0] : null;
+  }
+
   function formatSaverTitle(raw) {
-    if (!raw) return '';
-    if (/^foto[\s_]pessoal/i.test(raw)) return 'Galeria Pessoal';
-    return raw;
+    if (!raw) return 'Galeria Pessoal';
+    var clean = String(raw).replace(/^\s+|\s+$/g, '');
+    if (/^foto[\s_-]pessoal/i.test(clean)) return 'Galeria Pessoal';
+    var dm = /(?:^|[\s_-])(20[0-3]\d)[-\.]?(0[1-9]|1[0-2])[-\.]?(0[1-9]|[12]\d|3[01])(?:$|[\s_-])/.exec(clean);
+    if (dm) {
+      var yr = dm[1], mo = parseInt(dm[2], 10) - 1, dy = parseInt(dm[3], 10);
+      if (mo >= 0 && mo < 12) return dy + ' ' + MONTHS_SHORT_PT[mo] + ' ' + yr + '  ·  Galeria Pessoal';
+    }
+    if (/^(?:img|dsc|pxl|dcim|mvimg|vid|whatsapp|photo|screenshot)[\s_-]*\d+/i.test(clean)) return 'Galeria Pessoal';
+    return clean;
   }
 
   function showSaver() {
@@ -1944,7 +2103,11 @@
     saverPaused = false;
     saverHistory = [];
     saverHistIdx = -1;
+    saverErrCount = 0;
+    saverPhotoCount = 0;
+    var activeList = list;
     stopLivePreview();
+    stopWallpaperTimer();
     var s = $('saver');
     s.innerHTML = '';
     var a = createSaverPhoto(s), b = createSaverPhoto(s);
@@ -1952,13 +2115,18 @@
     var clock = el('div', 'clock' + (saverHudHidden ? ' hud-hidden' : ''), s);
     el('div', 'time', clock);
     el('div', 'date', clock);
-    el('div', 'title', clock);
+    var metaRow = el('div', 'meta-row', clock);
+    var titleEl = el('span', 'title-text', metaRow);
+    var pausePill = el('span', 'pause-pill', metaRow, '❚❚ Pausado');
+    activeSaverClock = clock;
+    var loadingEl = el('div', 'saver-loading', s, 'Carregando foto...');
     var ctrls = el('div', 'saver-controls', s, '◀ ▶ Navegar  ·  OK Pausar  ·  ▲▼ Relógio  ·  Voltar Sair');
     var front = a;
     var currentTitle = 'Galeria Pessoal';
+    var clockRight = false;
 
     // Sempre inicia o repouso com um novo baralho aleatório
-    saverDeck = shuffle(list);
+    saverDeck = shuffle(activeList);
     if (saverDeck.length > 1 && saverDeck[0].url === lastSaverUrl) {
       var swapIdx = 1 + Math.floor(Math.random() * (saverDeck.length - 1));
       var tmp = saverDeck[0];
@@ -1973,27 +2141,71 @@
         : '◀ ▶ Navegar  ·  OK Pausar  ·  ▲▼ Relógio  ·  Voltar Sair');
       setClass(ctrls, 'on', true);
       clearTimeout(saverCtrlTimer);
-      if (!saverPaused) {
-        saverCtrlTimer = setTimeout(function () { setClass(ctrls, 'on', false); }, 5500);
-      }
+      saverCtrlTimer = setTimeout(function () { setClass(ctrls, 'on', false); }, 4500);
     }
 
     function updateClockSubtitle() {
-      if (!clock || !clock.lastChild) return;
-      var status = saverPaused ? '  ·  ❚❚ Pausado' : '';
-      clock.lastChild.textContent = currentTitle + status;
+      if (!titleEl) return;
+      var total = activeList.length;
+      var displayIdx = total > 0 && saverPhotoCount > 0 ? (((saverPhotoCount - 1) % total) + 1) : 0;
+      var counter = total > 1 && displayIdx > 0 ? ('  ·  ' + displayIdx + ' / ' + total) : '';
+      titleEl.textContent = currentTitle + counter;
+      setClass(pausePill, 'on', saverPaused);
+    }
+
+    function cancelPreloader() {
+      clearTimeout(saverPreloadTimer);
+      saverPreloadTimer = 0;
+      if (saverNextImg) {
+        saverNextImg.onload = saverNextImg.onerror = null;
+        saverNextImg.src = '';
+        saverNextImg = null;
+      }
+    }
+
+    function schedulePreloadNext() {
+      cancelPreloader();
+      if (!saverOn) return;
+      saverPreloadTimer = setTimeout(function () {
+        saverPreloadTimer = 0;
+        if (!saverOn) return;
+        var upcoming = (saverHistIdx < saverHistory.length - 1)
+          ? saverHistory[saverHistIdx + 1]
+          : peekNextSaverPhoto(activeList);
+        if (!upcoming || !upcoming.url) return;
+        var img = new Image();
+        saverNextImg = img;
+        img.onload = img.onerror = function () { img.onload = img.onerror = null; };
+        img.src = upcoming.url;
+      }, 1200);
     }
 
     function showPick(p) {
       if (!saverOn || !p || !p.url) return;
+      var seq = ++saverLoadSeq;
+      if (saverPreImg) {
+        saverPreImg.onload = saverPreImg.onerror = null;
+        saverPreImg.src = '';
+      }
+      clearTimeout(saverLoadHintTimer);
+      saverLoadHintTimer = setTimeout(function () {
+        if (saverOn && seq === saverLoadSeq) setClass(loadingEl, 'on', true);
+      }, 450);
+
       var back = front === a ? b : a;
       var pre = new Image();
+      saverPreImg = pre;
       pre.onload = function () {
         pre.onload = pre.onerror = null;
-        if (!saverOn) return;
+        if (!saverOn || seq !== saverLoadSeq) return;
+        saverPreImg = null;
+        saverErrCount = 0;
+        clearTimeout(saverLoadHintTimer);
+        setClass(loadingEl, 'on', false);
+
         var iw = pre.naturalWidth || 1920, ih = pre.naturalHeight || 1080;
         var aspect = iw / ih;
-        if (aspect >= 1.62) {
+        if (aspect >= 1.62 && aspect <= 2.2) {
           back.ambi.style.display = 'none';
           back.vignette.style.display = 'none';
           back.fg.className = 'fg full';
@@ -2022,16 +2234,41 @@
         back.fg.style.backgroundImage = 'url("' + safeCssUrl(p.url) + '")';
         currentTitle = formatSaverTitle(p.title);
         updateClockSubtitle();
+        var prevFront = front;
         setClass(back.el, 'on', true);
-        setClass(front.el, 'on', false);
+        setClass(prevFront.el, 'on', false);
         front = back;
+
+        // Free GPU decoded texture of hidden pane once crossfade completes
+        clearTimeout(saverCleanupTimer);
+        saverCleanupTimer = setTimeout(function () {
+          if (!saverOn || front === prevFront) return;
+          prevFront.fg.style.backgroundImage = 'none';
+        }, 1250);
+
+        schedulePreloadNext();
       };
       pre.onerror = function () {
         pre.onload = pre.onerror = null;
-        if (saverOn && !saverPaused) {
-          clearTimeout(saverTimer);
-          saverTimer = setTimeout(function () { step(1); }, 300);
+        if (!saverOn || seq !== saverLoadSeq) return;
+        saverPreImg = null;
+        clearTimeout(saverLoadHintTimer);
+        setClass(loadingEl, 'on', false);
+        saverErrCount++;
+        if (saverErrCount >= 5) {
+          if (activeList !== WALLPAPER_CATALOG.curated && WALLPAPER_CATALOG.curated.length) {
+            activeList = WALLPAPER_CATALOG.curated;
+            saverDeck = shuffle(activeList);
+            saverHistory = [];
+            saverHistIdx = -1;
+            saverErrCount = 0;
+            flashControls('Pendrive USB indisponível  ·  Exibindo galeria local');
+            step(1);
+          }
+          return;
         }
+        clearTimeout(saverTimer);
+        saverTimer = setTimeout(function () { step(1); }, 250);
       };
       pre.src = p.url;
     }
@@ -2039,7 +2276,8 @@
     function scheduleNext() {
       clearTimeout(saverTimer);
       if (!saverPaused && saverOn) {
-        saverTimer = setTimeout(function () { step(1); }, 12000);
+        var ms = Math.max(5, Prefs.saverInterval()) * 1000;
+        saverTimer = setTimeout(function () { step(1); }, ms);
       }
     }
 
@@ -2049,6 +2287,7 @@
       if (dir < 0) {
         if (saverHistIdx > 0) {
           saverHistIdx--;
+          if (saverPhotoCount > 1) saverPhotoCount--;
           p = saverHistory[saverHistIdx];
         } else if (saverHistory.length) {
           p = saverHistory[0];
@@ -2056,10 +2295,12 @@
       } else {
         if (saverHistIdx < saverHistory.length - 1) {
           saverHistIdx++;
+          saverPhotoCount++;
           p = saverHistory[saverHistIdx];
         } else {
-          p = nextSaverPhoto(list);
+          p = nextSaverPhoto(activeList);
           if (p) {
+            saverPhotoCount++;
             saverHistory.push(p);
             if (saverHistory.length > 40) saverHistory.shift();
             saverHistIdx = saverHistory.length - 1;
@@ -2070,6 +2311,14 @@
       tickSaverClock(clock);
       scheduleNext();
     }
+
+    // Gentle OLED/LCD burn-in protection: alternate clock corner every 5 minutes
+    clearInterval(saverShiftTimer);
+    saverShiftTimer = setInterval(function () {
+      if (!saverOn || !clock) return;
+      clockRight = !clockRight;
+      setClass(clock, 'pos-right', clockRight);
+    }, 5 * 60000);
 
     saverStepFn = function (dir) {
       step(dir);
@@ -2122,17 +2371,29 @@
     if (!saverOn) return;
     saverOn = false;
     saverPaused = false;
+    saverLoadSeq++;
+    activeSaverClock = null;
     saverStepFn = saverPauseFn = saverHudFn = saverFlashFn = null;
     clearTimeout(saverTimer);
     clearTimeout(saverCtrlTimer);
+    clearTimeout(saverPreloadTimer);
+    clearTimeout(saverCleanupTimer);
+    clearTimeout(saverLoadHintTimer);
+    clearInterval(saverShiftTimer);
+    saverShiftTimer = 0;
+    if (saverPreImg) { saverPreImg.onload = saverPreImg.onerror = null; saverPreImg.src = ''; saverPreImg = null; }
+    if (saverNextImg) { saverNextImg.onload = saverNextImg.onerror = null; saverNextImg.src = ''; saverNextImg = null; }
     var s = $('saver');
     setClass(s, 'on', false);
     setTimeout(function () {
       if (!saverOn && s) s.innerHTML = '';
     }, 950);
-    if (!document.hidden && shelf.length) {
-      updateSpotlight(true);
-      updateFocus();
+    if (!document.hidden) {
+      startWallpaperTimer();
+      if (shelf.length) {
+        updateSpotlight(true);
+        updateFocus();
+      }
     }
   }
 
@@ -2156,8 +2417,8 @@
     }
     idleAt = Date.now();
     if (saverOn) {
-      if (k === TV.keys.right) { if (saverStepFn) saverStepFn(1); }
-      else if (k === TV.keys.left) { if (saverStepFn) saverStepFn(-1); }
+      if (k === TV.keys.right || k === 427) { if (saverStepFn) saverStepFn(1); }
+      else if (k === TV.keys.left || k === 428) { if (saverStepFn) saverStepFn(-1); }
       else if (k === TV.keys.ok || k === 415 || k === 19 || k === 32) { if (saverPauseFn) saverPauseFn(); }
       else if (k === TV.keys.up || k === TV.keys.down) { if (saverHudFn) saverHudFn(); }
       else if (k === TV.keys.back || k === 461 || k === 27 || k === 8 || k === 10009) { hideSaver(); }
@@ -2192,15 +2453,33 @@
 
   // MARK: - Start
 
+  var lastShelfSig = '';
+  var lastDrawerSig = '';
+
+  function computeShelfSig() {
+    var parts = [];
+    for (var i = 0; i < shelf.length; i++) parts.push(shelf[i].id + '|' + shelf[i].title + '|' + (shelf[i].icon || ''));
+    return parts.join(';');
+  }
+
+  function computeDrawerSig() {
+    var parts = [I18N.lang, String(Prefs.version)];
+    for (var i = 0; i < inputs.length; i++) parts.push(inputs[i].id + '|' + (inputs[i].label || '') + '|' + (inputs[i].connected ? '1' : '0'));
+    return parts.join(';');
+  }
+
   function renderAll() {
     renderTop();
     renderQuotes();
     cards = [];
     renderCards();
     renderShelf();
+    lastShelfSig = computeShelfSig();
     renderDrawer();
+    lastDrawerSig = computeDrawerSig();
     renderClock();
     checkNight();
+    updateWeatherBadge();
     if (st.zone === Z.SETTINGS) renderSettings();
     updateFocus();
   }
@@ -2214,10 +2493,43 @@
   }
 
   var lastLoadAppsAt = 0;
+  var APPS_CACHE_KEY = 'fmtv.appsCache';
+
+  function hydrateCachedApps() {
+    try {
+      var raw = localStorage.getItem(APPS_CACHE_KEY);
+      if (!raw) return false;
+      var cached = JSON.parse(raw);
+      if (!Array.isArray(cached) || !cached.length) return false;
+      apps = cached.filter(function (a) { return a && a.id && !hidden(a); });
+      if (!apps.length) return false;
+      Data.setApps(apps);
+      pickShelf();
+      renderShelf();
+      lastShelfSig = computeShelfSig();
+      updateSpotlight(true);
+      updateFocus();
+      return true;
+    } catch (e) {
+      return false;
+    }
+  }
+
+  function saveAppsCache(list) {
+    try {
+      var slim = [];
+      for (var i = 0; i < list.length && slim.length < 48; i++) {
+        var a = list[i];
+        slim.push({id: a.id, title: a.title, icon: a.icon || '', color: a.color || ''});
+      }
+      localStorage.setItem(APPS_CACHE_KEY, JSON.stringify(slim));
+    } catch (e) {}
+  }
 
   function loadApps(done) {
     TV.apps(function (list) {
-      apps = list.filter(function (a) { return !hidden(a); });
+      if (list && list.length) saveAppsCache(list);
+      apps = (list || []).filter(function (a) { return !hidden(a); });
       Data.setApps(apps);
       pickShelf();
       TV.inputs(function (list2) {
@@ -2236,14 +2548,21 @@
     if (window.focus) {
       try { window.focus(); } catch (e) {}
     }
-    if (now - lastLoadAppsAt < 800) {
-      updateFocus();
-      return;
-    }
+    if (shelf.length) updateSpotlight(true);
+    updateFocus();
+    if (now - lastLoadAppsAt < 1500) return;
     lastLoadAppsAt = now;
     loadApps(function () {
-      renderShelf();
-      renderDrawer();
+      var sSig = computeShelfSig();
+      if (sSig !== lastShelfSig) {
+        renderShelf();
+        lastShelfSig = sSig;
+      }
+      var dSig = computeDrawerSig();
+      if (dSig !== lastDrawerSig) {
+        renderDrawer();
+        lastDrawerSig = dSig;
+      }
       updateSpotlight(true);
       updateFocus();
       Data.refresh();
@@ -2265,6 +2584,7 @@
     renderQuotes();
     renderCards();
     renderPanels();
+    updateWeatherBadge();
     checkNight();
   });
 
@@ -2292,19 +2612,34 @@
   I18N.set(Prefs.language());
   checkNight();   // now, from the last forecast: not after the TV lists its apps, with the day look until then
   // LG's screensaver waits only when ours will show: not under a sheet (ours waits there), and not without photos.
-  TV.holdScreenSaver(function () { return !sheetOpen() && getActiveWallpapers().length > 0; });
+  TV.holdScreenSaver(function () { return Prefs.saverIdle() > 0 && !sheetOpen() && getActiveWallpapers().length > 0; });
   fit();
   renderTop();
   tickClock();
   initWallpaper();
   initAudioOutput();
   updateWeatherBadge();
+  var drawerCue = $('drawer-cue');
+  if (drawerCue) {
+    var cueIcon = drawerCue.querySelector('.cue-icon');
+    if (cueIcon) {
+      cueIcon.style.webkitMaskImage = 'url(symbols/chevron_right.png)';
+      cueIcon.style.maskImage = 'url(symbols/chevron_right.png)';
+    }
+    drawerCue.onclick = function (e) {
+      if (e && e.stopPropagation) e.stopPropagation();
+      openDrawer();
+    };
+  }
   var spotPreview = $('spot-preview-box');
   if (spotPreview) {
     spotPreview.onclick = function () {
       if (shelf[st.shelf]) launcher(shelf[st.shelf].id, shelf[st.shelf].title)();
     };
   }
+  // Instant 0ms shelf paint from localStorage cache before Luna replies
+  setClass(body, 'no-picks', true);
+  hydrateCachedApps();
   loadApps(function () {
     if (!document.hidden && window.PalmSystem && window.PalmSystem.activate) {
       try { window.PalmSystem.activate(); } catch (e) {}
@@ -2312,16 +2647,25 @@
     if (window.focus) {
       try { window.focus(); } catch (e) {}
     }
-    renderAll();
+    var sSig = computeShelfSig();
+    if (sSig !== lastShelfSig) {
+      renderShelf();
+      lastShelfSig = sSig;
+    }
+    renderDrawer();
+    lastDrawerSig = computeDrawerSig();
+    renderQuotes();
     updateWeatherBadge();
+    updateSpotlight(true);
+    updateFocus();
     Data.refresh();
   });
   setInterval(function () {
     if (document.hidden) return;
     checkNight();
     Data.refresh();
-    if (!saverOn && !sheetOpen() && Date.now() - idleAt > SAVER_AFTER) showSaver();
-    if (saverOn) tickSaverClock($('saver').querySelector('.clock'));
+    var idleMin = Prefs.saverIdle();
+    if (idleMin > 0 && !saverOn && !sheetOpen() && Date.now() - idleAt > idleMin * 60000) showSaver();
   }, 30000);
 
   // Clicar fora da caixa fecha a janela / painel ativo

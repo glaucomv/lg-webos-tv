@@ -104,6 +104,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   background-size: cover;
   background-position: center center;
   background-repeat: no-repeat;
+  -webkit-transform: translateZ(0);
+  transform: translateZ(0);
 }
 .wall-fg.full { background-size: cover; }
 .wall-fg.contain { background-size: contain; }
@@ -113,7 +115,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   top: 0;
   width: 100%;
   height: 100%;
-  background: radial-gradient(circle at 50% 35%, rgba(11, 11, 14, 0.18) 0%, rgba(5, 6, 10, 0.56) 65%, rgba(2, 3, 5, 0.84) 100%);
+  background: radial-gradient(circle at 50% 35%, rgba(11, 11, 14, 0.14) 0%, rgba(5, 6, 10, 0.52) 64%, rgba(2, 3, 5, 0.84) 100%);
   pointer-events: none;
 }
 
@@ -316,14 +318,23 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .night .card .name { color: #F5F5F7; }
 .night .card .meta { color: rgba(245, 245, 247, 0.62); }
 
-#clock {
+#header-left {
   position: absolute;
   left: 80px;
-  top: 50px;
+  top: 48px;
+  max-width: 1380px;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+}
+
+#clock {
   display: -webkit-flex;
   display: flex;
   -webkit-align-items: baseline;
   align-items: baseline;
+  white-space: nowrap;
 }
 #clock .time {
   font-size: 76px;
@@ -331,56 +342,61 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   letter-spacing: -0.02em;
   line-height: 1;
   color: #1D1D1F;
+  font-feature-settings: 'tnum';
+  text-shadow: 0 1px 12px rgba(255, 255, 255, 0.45);
 }
 #clock .date {
   display: inline-block;
   font-size: 24px;
   font-weight: 500;
   letter-spacing: 0;
-  margin-left: 24px;
-  color: #8E8E93;
+  margin-left: 22px;
+  color: #5C5C62;
   text-transform: capitalize;
+  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.4);
 }
-.night #clock .time { color: #F5F5F7; text-shadow: 0 2px 16px rgba(0, 0, 0, 0.45); }
-.night #clock .date { color: rgba(245, 245, 247, 0.72); text-shadow: 0 1px 10px rgba(0, 0, 0, 0.4); }
+.night #clock .time { color: #F5F5F7; text-shadow: 0 2px 18px rgba(0, 0, 0, 0.58); }
+.night #clock .date { color: rgba(245, 245, 247, 0.78); text-shadow: 0 1px 12px rgba(0, 0, 0, 0.52); }
 
 /* MARK: - Weather Pill Badge */
 #weather-badge {
-  position: absolute;
-  left: 620px;
-  top: 64px;
-  height: 52px;
+  height: 50px;
+  margin-left: 28px;
   display: -webkit-flex;
   display: flex;
   -webkit-align-items: center;
   align-items: center;
   padding: 0 20px;
-  border-radius: 26px;
-  background: rgba(255, 255, 255, 0.78);
+  border-radius: 25px;
+  background: rgba(255, 255, 255, 0.8);
   border: 1px solid rgba(0, 0, 0, 0.08);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.1);
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.12);
   color: #1D1D1F;
   font-size: 22px;
   font-weight: 600;
+  white-space: nowrap;
   pointer-events: none;
   -webkit-transition: opacity 0.3s, background-color 0.3s, color 0.3s;
   transition: opacity 0.3s, background-color 0.3s, color 0.3s;
 }
 .night #weather-badge {
-  background: rgba(24, 24, 28, 0.72);
+  background: rgba(22, 24, 30, 0.76);
   border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.4);
   color: #F5F5F7;
 }
 #weather-badge .wx-icon {
   width: 28px;
   height: 28px;
   margin-right: 10px;
+  -webkit-flex-shrink: 0;
+  flex-shrink: 0;
 }
 #weather-badge .wx-temp {
   font-size: 24px;
   font-weight: 700;
   margin-right: 12px;
+  font-feature-settings: 'tnum';
 }
 #weather-badge .wx-city {
   font-size: 18px;
@@ -439,11 +455,20 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   position: relative;
   width: 100%;
   height: 100%;
-  border-radius: 20px;
+  border-radius: 22px;
   overflow: hidden;
   background: transparent !important;
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.7), 0 0 30px rgba(0, 122, 255, 0.25);
+  border: 1.5px solid rgba(255, 255, 255, 0.22);
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.62), 0 0 28px rgba(0, 122, 255, 0.22);
+  -webkit-transition: -webkit-transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.2), border-color 0.2s, box-shadow 0.2s;
+  transition: transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1.2), border-color 0.2s, box-shadow 0.2s;
+  cursor: pointer;
+}
+#spot-preview-box:hover .preview-frame {
+  -webkit-transform: scale(1.025);
+  transform: scale(1.025);
+  border-color: rgba(255, 255, 255, 0.55);
+  box-shadow: 0 22px 56px rgba(0, 0, 0, 0.72), 0 0 34px rgba(100, 210, 255, 0.32);
 }
 
 #tv-live-preview {
@@ -463,9 +488,10 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   top: 0;
   width: 100%;
   height: 100%;
+  background-color: #0D1018;
   background-size: cover;
   background-position: center;
-  border-radius: 20px;
+  border-radius: 22px;
   display: none;
 }
 
@@ -556,20 +582,22 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   letter-spacing: -0.015em;
   line-height: 1.1;
   color: #1D1D1F;
+  text-shadow: 0 1px 14px rgba(255, 255, 255, 0.45);
   -webkit-transition: color 0.2s;
   transition: color 0.2s;
 }
-.night #spot-title { color: #FFF; text-shadow: 0 2px 18px rgba(0, 0, 0, 0.55); }
+.night #spot-title { color: #FFF; text-shadow: 0 3px 22px rgba(0, 0, 0, 0.68); }
 
 #spot-desc {
   margin: 14px 0 0 0;
   font-size: 26px;
   font-weight: 400;
-  color: #48484A;
+  color: #3A3A3E;
   max-width: 950px;
   line-height: 1.35;
+  text-shadow: 0 1px 10px rgba(255, 255, 255, 0.4);
 }
-.night #spot-desc { color: rgba(245, 245, 247, 0.78); text-shadow: 0 1px 12px rgba(0, 0, 0, 0.45); }
+.night #spot-desc { color: rgba(245, 245, 247, 0.84); text-shadow: 0 2px 14px rgba(0, 0, 0, 0.58); }
 
 #spot-hint {
   margin-top: 26px;
@@ -579,23 +607,27 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   align-items: center;
   font-size: 20px;
   font-weight: 500;
-  color: #6E6E73;
+  color: #5C5C62;
 }
-.night #spot-hint { color: rgba(245, 245, 247, 0.58); }
+.night #spot-hint { color: rgba(245, 245, 247, 0.68); }
 .hint-badge {
   display: inline-block;
   padding: 4px 10px;
-  margin-right: 12px;
+  margin-right: 10px;
   border-radius: 8px;
   background: rgba(0, 0, 0, 0.08);
-  border: 1px solid rgba(0, 0, 0, 0.15);
+  border: 1px solid rgba(0, 0, 0, 0.16);
   font-weight: 700;
   font-size: 15px;
   color: inherit;
 }
 .night .hint-badge {
-  background: rgba(255, 255, 255, 0.12);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+}
+.hint-sep {
+  margin: 0 14px;
+  opacity: 0.45;
 }
 
 /* MARK: - Shelf: the glass bar with the apps, each in its brand color; focused, a tile grows 20% and rises. */
@@ -695,6 +727,36 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .more { position: absolute; width: 17px; height: 17px; color: rgba(0, 0, 0, 0.6); }
 .more.back { -webkit-transform: scaleX(-1); transform: scaleX(-1); }
 .night .more { color: rgba(255, 255, 255, 0.8); }
+
+#drawer-cue {
+  position: absolute;
+  left: 50%;
+  top: 1030px;
+  -webkit-transform: translateX(-50%);
+  transform: translateX(-50%);
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  padding: 4px 16px;
+  border-radius: 16px;
+  font-size: 17px;
+  font-weight: 500;
+  color: rgba(29, 29, 31, 0.55);
+  cursor: pointer;
+  opacity: 1;
+  -webkit-transition: opacity 0.2s;
+  transition: opacity 0.2s;
+}
+.night #drawer-cue { color: rgba(245, 245, 247, 0.55); }
+.drawer-open #drawer-cue { opacity: 0; pointer-events: none; }
+#drawer-cue .cue-icon {
+  width: 16px;
+  height: 16px;
+  margin-right: 8px;
+  -webkit-transform: rotate(90deg);
+  transform: rotate(90deg);
+}
 
 /* MARK: - Drawer: inputs and shortcuts, weather, prices */
 
@@ -818,8 +880,8 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 .box .title .sym { width: 36px; height: 36px; vertical-align: -5px; margin-right: 14px; color: rgba(255, 255, 255, 0.85); }
 .box .list { position: relative; overflow: hidden; }
 .box .rows { -webkit-transition: -webkit-transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1); transition: transform 0.2s cubic-bezier(0.2, 0.9, 0.3, 1); }
-.box .row { position: relative; height: 70px; margin-bottom: 8px; border-radius: 20px; font-size: 27px; font-weight: 600; line-height: 70px; padding: 0 24px; white-space: nowrap; overflow: hidden; -webkit-transition: background-color 0.13s; transition: background-color 0.13s; }
-.box .row.focus { background: rgba(255, 255, 255, 0.13); box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14); }
+.box .row { position: relative; height: 70px; margin-bottom: 8px; border-radius: 20px; font-size: 27px; font-weight: 600; line-height: 70px; padding: 0 24px; white-space: nowrap; overflow: hidden; -webkit-transition: background-color 0.13s, box-shadow 0.13s; transition: background-color 0.13s, box-shadow 0.13s; }
+.box .row.focus { background: rgba(255, 255, 255, 0.16); box-shadow: inset 4px 0 0 #64D2FF, inset 0 1px 0 rgba(255, 255, 255, 0.18); }
 .box .row .value { position: absolute; right: 24px; top: 0; max-width: 52%; overflow: hidden; text-overflow: ellipsis; font-size: 25px; color: rgba(255, 255, 255, 0.92); font-weight: 500; text-align: right; }
 .box .row .value .chev { color: rgba(255, 255, 255, 0.35); margin: 0 8px; }
 .box .row .value .sym { width: 26px; height: 26px; vertical-align: -3px; }
@@ -885,7 +947,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
 #saver .photo .fg.framed {
   background-size: 100% 100%;
   border-radius: 22px;
-  box-shadow: 0 18px 42px rgba(0, 0, 0, 0.75), 0 0 0 1.5px rgba(255, 255, 255, 0.24);
+  box-shadow: 0 22px 54px rgba(0, 0, 0, 0.78), 0 0 0 1.5px rgba(255, 255, 255, 0.24);
 }
 
 .tile, .card, .cell {
@@ -893,7 +955,7 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   -webkit-transform: translateZ(0);
   transform: translateZ(0);
 }
-#saver .shade { position: absolute; left: 0; right: 0; bottom: 0; height: 340px; background: -webkit-linear-gradient(top, rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.48)); background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.48)); pointer-events: none; -webkit-transition: opacity 0.4s; transition: opacity 0.4s; }
+#saver .shade { position: absolute; left: 0; right: 0; bottom: 0; height: 340px; background: -webkit-linear-gradient(top, rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.52)); background: linear-gradient(rgba(0, 0, 0, 0), rgba(0, 0, 0, 0.52)); pointer-events: none; -webkit-transition: opacity 0.4s; transition: opacity 0.4s; }
 #saver .clock {
   position: absolute;
   left: 56px;
@@ -901,34 +963,87 @@ button { font: inherit; color: inherit; background: none; border: 0; padding: 0;
   padding: 20px 34px 22px;
   border-radius: 34px;
   color: #FFF;
-  background: -webkit-linear-gradient(top, rgba(20, 22, 28, 0.68), rgba(10, 12, 16, 0.78));
-  background: linear-gradient(rgba(20, 22, 28, 0.68), rgba(10, 12, 16, 0.78));
-  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.25), inset 0 0 0 1px rgba(255, 255, 255, 0.12);
+  background: -webkit-linear-gradient(top, rgba(18, 20, 26, 0.72), rgba(8, 10, 14, 0.82));
+  background: linear-gradient(rgba(18, 20, 26, 0.72), rgba(8, 10, 14, 0.82));
+  box-shadow: 0 24px 60px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.24), inset 0 0 0 1px rgba(255, 255, 255, 0.12);
   white-space: nowrap;
   -webkit-transition: opacity 0.4s;
   transition: opacity 0.4s;
 }
+#saver .clock.pos-right {
+  left: auto;
+  right: 56px;
+  text-align: right;
+}
 #saver .clock.hud-hidden, #saver .shade.hud-hidden { opacity: 0; }
 #saver .clock .time { font-size: 74px; font-weight: 300; line-height: 1; letter-spacing: -0.02em; font-feature-settings: 'tnum'; }
-#saver .clock .date { margin-top: 8px; font-size: 24px; font-weight: 500; color: rgba(255, 255, 255, 0.86); text-transform: capitalize; }
-#saver .clock .title { margin-top: 10px; font-size: 20px; font-weight: 500; color: rgba(255, 255, 255, 0.68); }
+#saver .clock .date { margin-top: 8px; font-size: 24px; font-weight: 500; color: rgba(255, 255, 255, 0.88); text-transform: capitalize; }
+#saver .clock .meta-row {
+  margin-top: 10px;
+  display: -webkit-flex;
+  display: flex;
+  -webkit-align-items: center;
+  align-items: center;
+  font-size: 20px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.72);
+}
+#saver .clock.pos-right .meta-row {
+  -webkit-justify-content: flex-end;
+  justify-content: flex-end;
+}
+#saver .clock .pause-pill {
+  display: none;
+  margin-left: 12px;
+  padding: 2px 10px;
+  border-radius: 10px;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: #FFF;
+  background: rgba(100, 210, 255, 0.28);
+  border: 1px solid rgba(100, 210, 255, 0.55);
+}
+#saver .clock .pause-pill.on { display: inline-block; }
 #saver .saver-controls {
   position: absolute;
-  right: 56px;
+  left: 50%;
   bottom: 48px;
-  padding: 14px 26px;
+  -webkit-transform: translateX(-50%);
+  transform: translateX(-50%);
+  padding: 14px 28px;
   border-radius: 26px;
   font-size: 20px;
   font-weight: 500;
-  color: rgba(255, 255, 255, 0.85);
-  background: rgba(14, 16, 22, 0.72);
-  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.18);
+  white-space: nowrap;
+  color: rgba(255, 255, 255, 0.9);
+  background: rgba(14, 16, 22, 0.78);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.18), inset 0 0 0 1px rgba(255, 255, 255, 0.08);
   opacity: 0;
-  -webkit-transition: opacity 0.45s;
-  transition: opacity 0.45s;
+  -webkit-transition: opacity 0.4s;
+  transition: opacity 0.4s;
   pointer-events: none;
 }
 #saver .saver-controls.on { opacity: 1; }
+#saver .saver-loading {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  -webkit-transform: translate(-50%, -50%);
+  transform: translate(-50%, -50%);
+  padding: 16px 32px;
+  border-radius: 28px;
+  font-size: 22px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.85);
+  background: rgba(14, 16, 22, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  opacity: 0;
+  -webkit-transition: opacity 0.25s;
+  transition: opacity 0.25s;
+  pointer-events: none;
+}
+#saver .saver-loading.on { opacity: 1; }
 
 /* MARK: - Toast */
 

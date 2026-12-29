@@ -45,7 +45,7 @@ def install():
     time.sleep(0.5)
 
     print("Stopping running instances on TV...")
-    telnet_cmd("pkill -9 -f 10-home-intercept.sh 2>/dev/null; killall -9 luna-send 2>/dev/null; rm -f /tmp/tv_boot_pending /tmp/tv_is_standby")
+    telnet_cmd("pkill -9 -f 10-home-intercept.sh 2>/dev/null; killall -9 luna-send 2>/dev/null; rm -f /tmp/tv_boot_pending /tmp/tv_is_standby /tmp/home_intercept_last_cs /tmp/renew_intercept_last_cs")
     
     print("Downloading 10-home-intercept.sh to TV (/var/lib/webosbrew/init.d/)...")
     dl_res = telnet_cmd(f"curl -s -f -o /var/lib/webosbrew/init.d/10-home-intercept.sh http://{HOST_IP}:{PORT}/10-home-intercept.sh && sed -i 's/\\r$//' /var/lib/webosbrew/init.d/10-home-intercept.sh && chmod +x /var/lib/webosbrew/init.d/10-home-intercept.sh")
