@@ -75,7 +75,8 @@
     ['nfl', /nfl/, /^nfl/i, ['#013369', '#00163D']],
     ['globoplay', /globoplay/, /globoplay/i, ['#FF8A1F', '#FF2D5A']],
     ['jellyfin', /jellyfin/i, /jellyfin/i, ['#AA5CC3', '#00A4DC']],
-    ['spotify', /spotify/, /spotify/i, ['#1DB954', '#0F7A36']]
+    ['spotify', /spotify/, /spotify/i, ['#1DB954', '#0F7A36']],
+    ['chromium', /^io\.github\.sarahahzub\.chromium$/, /chromium/i, ['#4285F4', '#1A56DB']]
   ];
   // Apps shown at once, as on Android: 8 (today's smallest tiles, 178 wide); the shelf scrolls for the rest. The
   // built-in list keeps 8 too.
@@ -307,6 +308,16 @@
       Prefs.set('shelfConfig', WANTED.join(','));
     }
     var chosen = Prefs.shelf(), out = [];
+    var hasChromium = apps.some(function (x) { return x.id === 'io.github.sarahahzub.chromium'; });
+    if (chosen && hasChromium && chosen.indexOf('com.webos.app.browser') >= 0) {
+      var migrated = [];
+      for (var m = 0; m < chosen.length; m++) {
+        var mid = chosen[m] === 'com.webos.app.browser' ? 'io.github.sarahahzub.chromium' : chosen[m];
+        if (migrated.indexOf(mid) < 0) migrated.push(mid);
+      }
+      chosen = migrated;
+      Prefs.set('shelf', chosen);
+    }
     if (chosen) {
       for (var i = 0; i < chosen.length; i++) {
         var cid = chosen[i];
@@ -444,6 +455,15 @@
       preview: 'wallpapers/photo_praia.jpg',
       channelName: 'Jellyfin Media Server',
       subText: 'Biblioteca de Filmes & Mídia Pessoal'
+    },
+    'chromium': {
+      title: 'Chromium',
+      tagline: 'Navegue na web com o Chromium nativo otimizado para sua TV',
+      badge: 'NAVEGADOR',
+      hint: 'Pressione OK para abrir o Chromium',
+      preview: 'wallpapers/aurora.jpg',
+      channelName: 'Chromium Browser',
+      subText: 'Navegador completo com aceleração de GPU'
     },
     'browser': {
       title: 'Navegador Web',
